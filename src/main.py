@@ -44,7 +44,7 @@ def main() -> None:
     )
 
     try:
-        openwebui.verify_service_user()
+        openwebui.verify_service_user(state.get_all_mapping_kb_ids())
 
         orchestrator = SyncOrchestrator(
             confluence=confluence,

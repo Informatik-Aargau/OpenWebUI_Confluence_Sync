@@ -29,21 +29,47 @@ class OpenWebUIClient:
     def close(self) -> None:
         self._client.close()
 
-    def verify_service_user(self) -> None:
-        """Verify the service user ID matches the authenticated API key.
+    def verify_service_user(self, kb_ids: set[str]) -> None:
+        """Verify the configured service user owns the sync's knowledge bases.
 
-        Raises ValueError if the API key belongs to a different user.
+        /api/v1/auths/ rejects API keys ("A human session is required"), so the
+        ownership of the KBs recorded in rag.sync_mappings is checked instead.
+        KBs that no longer exist in OpenWebUI are skipped. With no KBs recorded
+        (first run) there is nothing to check and the check is skipped.
+
+        Raises ValueError if any KB is owned by a different user.
         """
-        resp = self._client.get("/api/v1/auths/")
-        self._raise_for_status(resp)
-        data = resp.json()
-        actual_id = data.get("id", "")
-        if actual_id != self._service_user_id:
+        if not kb_ids:
+            logger.warning(
+                "No knowledge bases recorded in rag.sync_mappings yet; "
+                "service user ownership not verified"
+            )
+            return
+
+        mismatched: list[tuple[str, str | None]] = []
+        verified = 0
+        for kb_id in sorted(kb_ids):
+            resp = self._client.get(f"/api/v1/knowledge/{kb_id}")
+            if resp.status_code == 404:
+                logger.warning("Knowledge base %s from mappings not found in OpenWebUI", kb_id)
+                continue
+            self._raise_for_status(resp)
+            owner = resp.json().get("user_id")
+            verified += 1
+            if owner != self._service_user_id:
+                mismatched.append((kb_id, owner))
+
+        if mismatched:
+            details = ", ".join(f"{kb} owned by '{owner}'" for kb, owner in mismatched)
             raise ValueError(
                 f"Service user ID mismatch: configured '{self._service_user_id}' "
-                f"but API key belongs to '{actual_id}'. "
+                f"does not own these knowledge bases: {details}. "
                 f"Fix the value in rag.sync_config."
             )
+        if verified == 0:
+            logger.warning("None of the mapped knowledge bases exist; service user ownership not verified")
+        else:
+            logger.info("Service user owns all %d mapped knowledge base(s)", verified)
 
     # ── Helpers ───────────────────────────────────────────────────────
 
